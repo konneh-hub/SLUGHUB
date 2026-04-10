@@ -1,0 +1,118 @@
+{% extends "admin/system_admin_base.html" %}
+
+{% block title %}Dashboard - SLUGHub System Admin{% endblock %}
+{% block page_id %}dashboard{% endblock %}
+{% block page_icon %}chart-line{% endblock %}
+{% block page_title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="kpi-grid">
+    <div class="kpi-card kpi-blue">
+        <div class="kpi-icon">🏛️</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Total Universities</div>
+            <div class="kpi-value" id="stat-total-universities">—</div>
+            <div class="kpi-label">Institutions</div>
+        </div>
+    </div>
+
+    <div class="kpi-card kpi-teal">
+        <div class="kpi-icon">👥</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Total Users</div>
+            <div class="kpi-value" id="stat-total-users">—</div>
+            <div class="kpi-label">All Accounts</div>
+        </div>
+    </div>
+
+    <div class="kpi-card kpi-green">
+        <div class="kpi-icon">🎓</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Active Students</div>
+            <div class="kpi-value" id="stat-active-students">—</div>
+            <div class="kpi-label">Enrolled</div>
+        </div>
+    </div>
+
+    <div class="kpi-card kpi-orange">
+        <div class="kpi-icon">📊</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Total Courses</div>
+            <div class="kpi-value" id="stat-total-courses">—</div>
+            <div class="kpi-label">Available</div>
+        </div>
+    </div>
+
+    <div class="kpi-card kpi-purple">
+        <div class="kpi-icon">🔐</div>
+        <div class="kpi-content">
+            <div class="kpi-title">System Roles</div>
+            <div class="kpi-value" id="stat-total-roles">—</div>
+            <div class="kpi-label">Defined</div>
+        </div>
+    </div>
+
+    <div class="kpi-card kpi-red">
+        <div class="kpi-icon">📋</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Audit Events</div>
+            <div class="kpi-value" id="stat-total-audit-events">—</div>
+            <div class="kpi-label">Logged</div>
+        </div>
+    </div>
+</div>
+
+<div class="dashboard-content-grid">
+    <section class="dashboard-section">
+        <div class="section-header">
+            <h2 class="section-title">Recent Activities</h2>
+        </div>
+        <div class="section-body">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Date & Time</th>
+                        <th>User</th>
+                        <th>Action</th>
+                        <th>Model</th>
+                    </tr>
+                </thead>
+                <tbody id="recent-activity-body">
+                    <tr>
+                        <td colspan="4" class="text-center">Loading recent activity...</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <aside class="dashboard-sidebar-section">
+        <div class="section-header">
+            <h2 class="section-title">Quick Stats</h2>
+        </div>
+        <div class="section-body">
+            <div class="stats-list">
+                <div class="stat-item">
+                    <div class="stat-label">Total Departments</div>
+                    <div class="stat-value" id="stat-total-departments">—</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-label">System Health</div>
+                    <div class="stat-value stat-success" id="stat-system-health">Loading...</div>
+                </div>
+            </div>
+        </div>
+    </aside>
+</div>
+
+<section class="dashboard-section notifications-section">
+    <div class="section-header">
+        <h2 class="section-title">System Notifications</h2>
+    </div>
+    <div class="notifications-container" id="notifications-container">
+        <div class="empty-state">
+            <p>Loading notifications...</p>
+        </div>
+    </div>
+</section>
+{% endblock %}

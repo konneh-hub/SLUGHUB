@@ -1,0 +1,88 @@
+{% extends "admin/system_admin_base.html" %}
+
+{% block title %}Users - SLUGHub System Admin{% endblock %}
+{% block page_id %}users{% endblock %}
+{% block page_icon %}users{% endblock %}
+{% block page_title %}Global User Control{% endblock %}
+
+{% block content %}
+<div class="table-actions">
+    <select id="user-role-filter" class="form-input" onchange="loadUsers()">
+        <option value="">All Roles</option>
+        <option value="system_admin">System Admin</option>
+        <option value="university_admin">University Admin</option>
+        <option value="lecturer">Lecturer</option>
+        <option value="student">Student</option>
+    </select>
+    <select id="user-status-filter" class="form-input" onchange="loadUsers()">
+        <option value="">All Status</option>
+        <option value="active">Active</option>
+        <option value="inactive">Inactive</option>
+    </select>
+    <button class="btn btn-primary" onclick="openModal('add-user-modal')">
+        <i class="fas fa-plus"></i> Add User
+    </button>
+</div>
+
+<section class="section">
+    <h2 class="section-title">All Users</h2>
+    <table class="admin-table">
+        <thead>
+            <tr>
+                <th>Username</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>University</th>
+                <th>Status</th>
+                <th>Actions</th>
+            </tr>
+        </thead>
+        <tbody id="users-table-body">
+            <tr>
+                <td colspan="6" class="text-center">Loading users...</td>
+            </tr>
+        </tbody>
+    </table>
+</section>
+
+<!-- Add User Modal -->
+<div id="add-user-modal" class="modal-overlay">
+    <div class="modal-content">
+        <div class="modal-header">Add New User</div>
+        <form id="add-user-form" class="form-grid">
+            <div class="form-group">
+                <label class="form-label">Username</label>
+                <input id="new-user-username" type="text" class="form-input" placeholder="Enter username" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Email</label>
+                <input id="new-user-email" type="email" class="form-input" placeholder="Enter email" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label">Full Name</label>
+                <input id="new-user-full-name" type="text" class="form-input" placeholder="Enter full name">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Role</label>
+                <select id="new-user-role" class="form-input" required>
+                    <option value="">Select a role</option>
+                    <option value="system_admin">System Admin</option>
+                    <option value="university_admin">University Admin</option>
+                    <option value="lecturer">Lecturer</option>
+                    <option value="student">Student</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">University</label>
+                <select id="new-user-university" class="form-input">
+                    <option value="">None</option>
+                </select>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" onclick="closeModal('add-user-modal')">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save User</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "admin/system_admin_base.html" %}
+
+{% block title %}System Administration - SLUGHub System Admin{% endblock %}
+{% block page_icon %}chart-line{% endblock %}
+{% block page_title %}System Administration{% endblock %}
+
+{% block content %}
+<section class="dashboard-welcome">
+    <div class="section-header">
+        <h2 class="section-title">Welcome, {{ request.user.get_full_name|default:request.user.username }}</h2>
+    </div>
+    <div class="section-body">
+        <p>This dashboard is reserved for users with the <strong>System Administrator</strong> role. Use the sidebar to access all management pages.</p>
+    </div>
+</section>
+
+<div class="dashboard-grid">
+    <div class="kpi-card kpi-blue">
+        <div class="kpi-icon">🏛️</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Total Universities</div>
+            <div class="kpi-value">{{ dashboard_stats.total_universities }}</div>
+        </div>
+    </div>
+    <div class="kpi-card kpi-teal">
+        <div class="kpi-icon">👥</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Total Users</div>
+            <div class="kpi-value">{{ dashboard_stats.total_users }}</div>
+        </div>
+    </div>
+    <div class="kpi-card kpi-green">
+        <div class="kpi-icon">🎓</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Active Users</div>
+            <div class="kpi-value">{{ dashboard_stats.active_users }}</div>
+        </div>
+    </div>
+    <div class="kpi-card kpi-orange">
+        <div class="kpi-icon">🔧</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Roles Defined</div>
+            <div class="kpi-value">{{ dashboard_stats.total_roles }}</div>
+        </div>
+    </div>
+    <div class="kpi-card kpi-purple">
+        <div class="kpi-icon">📚</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Courses</div>
+            <div class="kpi-value">{{ dashboard_stats.total_courses }}</div>
+        </div>
+    </div>
+    <div class="kpi-card kpi-red">
+        <div class="kpi-icon">📋</div>
+        <div class="kpi-content">
+            <div class="kpi-title">Audit Events</div>
+            <div class="kpi-value">{{ dashboard_stats.total_audit_events }}</div>
+        </div>
+    </div>
+</div>
+
+<div class="dashboard-content-grid">
+    <section class="dashboard-section">
+        <div class="section-header">
+            <h2 class="section-title">Quick Links</h2>
+        </div>
+        <div class="section-body">
+            <div class="stats-list">
+                {% for section in dashboard_sections %}
+                <div class="stat-item">
+                    <div class="stat-label">{{ section.title }}</div>
+                    <div class="stat-value">{{ section.items|length }} items</div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </section>
+
+    <aside class="dashboard-sidebar-section">
+        <div class="section-header">
+            <h2 class="section-title">Recent Activity</h2>
+        </div>
+        <div class="section-body">
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>User</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for audit in recent_activity %}
+                    <tr>
+                        <td>{{ audit.timestamp|date:'Y-m-d H:i' }}</td>
+                        <td>{{ audit.user }}</td>
+                        <td>{{ audit.action }} {{ audit.model_name }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="3" class="text-center">No recent audit activity.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </aside>
+</div>
+{% endblock %}

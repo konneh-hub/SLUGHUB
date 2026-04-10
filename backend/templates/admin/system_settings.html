@@ -1,0 +1,79 @@
+{% extends "admin/system_admin_base.html" %}
+
+{% block title %}System Settings - SLUGHub System Admin{% endblock %}
+{% block page_id %}settings{% endblock %}
+{% block page_icon %}cog{% endblock %}
+{% block page_title %}System Configuration{% endblock %}
+
+{% block content %}
+<section class="section">
+    <h2 class="section-title">General Settings</h2>
+    <form id="system-settings-form" class="form-grid">
+        <div class="form-group">
+            <label class="form-label">System Name</label>
+            <input id="system-name" name="system_name" type="text" class="form-input" placeholder="SLUGHub - Smart Learning University Grade Hub">
+        </div>
+        <div class="form-group">
+            <label class="form-label">System Email</label>
+            <input id="system-email" name="system_email" type="email" class="form-input" placeholder="admin@slughub.edu">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Support URL</label>
+            <input id="support-url" name="support_url" type="url" class="form-input" placeholder="https://support.slughub.edu">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Maintenance Mode</label>
+            <select id="maintenance-mode" name="maintenance_mode" class="form-input">
+                <option value="off">Off</option>
+                <option value="on">On</option>
+            </select>
+        </div>
+    </form>
+</section>
+
+<section class="section">
+    <h2 class="section-title">Backup Management</h2>
+    <div class="dashboard-grid">
+        <div class="dashboard-card">
+            <div class="card-header">
+                <div>
+                    <strong>Last Backup</strong>
+                    <p class="text-muted" id="system-last-backup">Loading...</p>
+                </div>
+                <button class="btn btn-primary" onclick="triggerBackup()">Backup Now</button>
+            </div>
+        </div>
+        <div class="dashboard-card">
+            <div class="card-header">
+                <div>
+                    <strong>Backup Size</strong>
+                    <p class="text-muted" id="system-backup-size">Loading...</p>
+                </div>
+                <button class="btn btn-secondary" onclick="viewBackups()">View Backups</button>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="section">
+    <h2 class="section-title">API Configuration</h2>
+    <form id="api-configuration-form" class="form-grid">
+        <div class="form-group">
+            <label class="form-label">API Rate Limit (requests/min)</label>
+            <input id="api-rate-limit" type="number" class="form-input" value="100" min="10" max="1000">
+        </div>
+        <div class="form-group">
+            <label class="form-label">API Timeout (seconds)</label>
+            <input id="api-timeout" type="number" class="form-input" value="30" min="5" max="300">
+        </div>
+        <div class="form-group">
+            <label class="form-label">Enable API Logging</label>
+            <select id="api-logging" class="form-input">
+                <option value="true">Yes</option>
+                <option value="false">No</option>
+            </select>
+        </div>
+        <button type="submit" class="btn btn-primary">Save Settings</button>
+    </form>
+</section>
+{% endblock %}

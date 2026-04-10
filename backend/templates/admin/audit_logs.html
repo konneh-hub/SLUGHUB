@@ -1,0 +1,43 @@
+{% extends "admin/system_admin_base.html" %}
+
+{% block title %}Audit Logs - SLUGHub System Admin{% endblock %}
+{% block page_id %}audit{% endblock %}
+{% block page_icon %}file-alt{% endblock %}
+{% block page_title %}System Audit Logs{% endblock %}
+
+{% block content %}
+<div class="table-actions">
+    <input id="audit-date-filter" type="date" class="form-input" onchange="loadAuditLogs()">
+    <select id="audit-action-filter" class="form-input" onchange="loadAuditLogs()">
+        <option value="">All Actions</option>
+        <option value="create">Create</option>
+        <option value="update">Update</option>
+        <option value="delete">Delete</option>
+        <option value="login">Login</option>
+    </select>
+    <button class="btn btn-secondary" onclick="exportTableToCSV('audit-logs-table', 'audit_logs.csv')">
+        <i class="fas fa-download"></i> Export CSV
+    </button>
+</div>
+
+<section class="section">
+    <h2 class="section-title">All Activities</h2>
+    <table class="admin-table" id="audit-logs-table">
+        <thead>
+            <tr>
+                <th>Date & Time</th>
+                <th>User</th>
+                <th>Action</th>
+                <th>Model</th>
+                <th>Object</th>
+                <th>Changes</th>
+            </tr>
+        </thead>
+        <tbody id="audit-logs-body">
+            <tr>
+                <td colspan="6" class="text-center">Loading audit logs...</td>
+            </tr>
+        </tbody>
+    </table>
+</section>
+{% endblock %}
