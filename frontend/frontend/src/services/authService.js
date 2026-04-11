@@ -18,8 +18,24 @@ const authService = {
   register: async (credentials) => {
     try {
       const response = await apiClient.post('/register/', credentials);
+      if (response.data.access) {
+        const loginTime = new Date().getTime();
+        localStorage.setItem('access_token', response.data.access);
+        localStorage.setItem('login_time', loginTime.toString());
+        localStorage.setItem('token_expiry', (loginTime + TOKEN_REFRESH_INTERVAL).toString());
+
+        if (response.data.refresh) {
+          localStorage.setItem('refresh_token', response.data.refresh);
+        }
+
+        if (response.data.user) {
+          localStorage.setItem('user', JSON.stringify(response.data.user));
+        }
+
+        authService._setupSessionManagement();
+      }
+
       if (response.data.user) {
-        localStorage.setItem('user', JSON.stringify(response.data.user));
         localStorage.setItem('registration_timestamp', new Date().getTime().toString());
       }
       return response.data;

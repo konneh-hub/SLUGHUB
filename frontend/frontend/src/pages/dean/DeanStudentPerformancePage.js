@@ -4,7 +4,7 @@
 
 import React, { useState, useEffect } from 'react';
 import MainLayout from '../../layouts/MainLayout';
-import { LoadingSpinner, ErrorAlert, DataTable, Card } from '../../components';
+import { LoadingSpinner, ErrorAlert, DataTable } from '../../components';
 import '../../styles/pages.css';
 
 export const DeanStudentPerformancePage = () => {
@@ -88,5 +88,4 @@ export const DeanStudentPerformancePage = () => {
       </div>
     </MainLayout>
   );
-};
 };

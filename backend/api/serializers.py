@@ -7,7 +7,7 @@ import secrets
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from results.models import CourseResult, SemesterResult
-from accounts.models import StudentProfile, Role
+from accounts.models import StudentProfile, StaffProfile, Role
 from academics.models import AcademicSession, Course, Semester
 from institutions.models import Department, Faculty, Program, University, UniversityGradingConfig
 from registration.models import CourseRegistration
@@ -465,9 +465,10 @@ class WorkflowActionSerializer(serializers.Serializer):
     notes = serializers.CharField(required=False, allow_blank=True)
 
 class UserRegistrationSerializer(serializers.Serializer):
-    """Serializer for self-registration of pre-uploaded users"""
+    """Serializer for registering users and matching pre-uploaded accounts."""
+    username = serializers.CharField(required=False, allow_blank=True)
     email = serializers.EmailField()
-    id_number = serializers.CharField(max_length=20)  # Student ID or Staff ID
+    id_number = serializers.CharField(max_length=20)
     password = serializers.CharField(write_only=True, min_length=8)
     first_name = serializers.CharField(required=False, allow_blank=True)
     last_name = serializers.CharField(required=False, allow_blank=True)
@@ -475,40 +476,68 @@ class UserRegistrationSerializer(serializers.Serializer):
     def validate(self, data):
         email = data['email']
         id_number = data['id_number']
+        username = data.get('username') or email.split('@')[0]
+        data['username'] = username
 
-        try:
-            user = User.objects.get(email=email, is_registered=False)
-        except User.DoesNotExist:
-            raise serializers.ValidationError("No unregistered account found with this email address.")
+        user = User.objects.filter(email=email).first()
+        if user and user.is_registered:
+            raise serializers.ValidationError('An account with this email already exists.')
 
-        # Check if the ID matches the user's profile
-        id_matches = False
-        if user.has_role('student'):
-            try:
-                profile = user.studentprofile
-                if profile.matric_number == id_number:
-                    id_matches = True
-            except StudentProfile.DoesNotExist:
-                pass
-        elif user.has_role('lecturer'):
-            try:
-                profile = user.staffprofile
-                if profile.employee_id == id_number:
-                    id_matches = True
-            except StaffProfile.DoesNotExist:
-                pass
+        if user is not None:
+            data['user'] = user
+            if user.has_role('student') or hasattr(user, 'studentprofile'):
+                try:
+                    profile = user.studentprofile
+                    if profile.matric_number != id_number:
+                        raise serializers.ValidationError('The provided ID does not match the account details.')
+                except StudentProfile.DoesNotExist:
+                    StudentProfile.objects.create(user=user, matric_number=id_number)
+            elif user.has_role('lecturer') or user.has_role('hod') or user.has_role('dean') or user.has_role('exam_officer') or user.has_role('university_admin') or user.has_role('system_admin'):
+                try:
+                    profile = user.staffprofile
+                    if profile.employee_id != id_number:
+                        raise serializers.ValidationError('The provided ID does not match the account details.')
+                except StaffProfile.DoesNotExist:
+                    raise serializers.ValidationError('Account profile not found. Please contact your administrator.')
+            else:
+                student_role, _ = Role.objects.get_or_create(name='student')
+                user.roles.add(student_role)
+                StudentProfile.objects.get_or_create(user=user, defaults={'matric_number': id_number})
+            return data
 
-        if not id_matches:
-            raise serializers.ValidationError("The provided ID does not match the account details.")
+        if User.objects.filter(username=username).exists():
+            base_username = username
+            counter = 1
+            while User.objects.filter(username=f'{base_username}{counter}').exists():
+                counter += 1
+            data['username'] = f'{base_username}{counter}'
 
-        data['user'] = user
         return data
 
     def save(self):
-        user = self.validated_data['user']
+        user = self.validated_data.get('user')
+        username = self.validated_data['username']
         password = self.validated_data['password']
+        email = self.validated_data['email']
         first_name = self.validated_data.get('first_name')
         last_name = self.validated_data.get('last_name')
+        id_number = self.validated_data['id_number']
+
+        if user is None:
+            user = User(
+                username=username,
+                email=email,
+                first_name=first_name or '',
+                last_name=last_name or '',
+                is_active=True,
+                is_registered=True,
+            )
+            user.set_password(password)
+            user.save()
+            student_role, _ = Role.objects.get_or_create(name='student')
+            user.roles.add(student_role)
+            StudentProfile.objects.create(user=user, matric_number=id_number)
+            return user
 
         user.set_password(password)
         if first_name:
@@ -518,5 +547,49 @@ class UserRegistrationSerializer(serializers.Serializer):
         user.is_registered = True
         user.is_active = True
         user.save()
+        return user
 
+
+class PasswordResetSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    id_number = serializers.CharField(max_length=20)
+    password = serializers.CharField(write_only=True, min_length=8)
+    confirm_password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate(self, data):
+        if data['password'] != data['confirm_password']:
+            raise serializers.ValidationError('Passwords do not match.')
+
+        try:
+            user = User.objects.get(email=data['email'])
+        except User.DoesNotExist:
+            raise serializers.ValidationError('No account was found for the provided email address.')
+
+        id_number = data['id_number']
+        if user.has_role('student') or hasattr(user, 'studentprofile'):
+            try:
+                profile = user.studentprofile
+                if profile.matric_number != id_number:
+                    raise serializers.ValidationError('The provided ID does not match the account details.')
+            except StudentProfile.DoesNotExist:
+                raise serializers.ValidationError('The provided ID does not match the account details.')
+        elif user.has_role('lecturer') or user.has_role('hod') or user.has_role('dean') or user.has_role('exam_officer') or user.has_role('university_admin') or user.has_role('system_admin'):
+            try:
+                profile = user.staffprofile
+                if profile.employee_id != id_number:
+                    raise serializers.ValidationError('The provided ID does not match the account details.')
+            except StaffProfile.DoesNotExist:
+                raise serializers.ValidationError('The provided ID does not match the account details.')
+        else:
+            raise serializers.ValidationError('The provided ID does not match the account details.')
+
+        data['user'] = user
+        return data
+
+    def save(self):
+        user = self.validated_data['user']
+        user.set_password(self.validated_data['password'])
+        user.is_registered = True
+        user.is_active = True
+        user.save()
         return user

@@ -1,6 +1,6 @@
-# Getting Started with Create React App
+# SLUGHUB - Academic Grading System Frontend
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+This project is the React frontend for the SLUGHUB Academic Grading System.
 
 ## Available Scripts
 

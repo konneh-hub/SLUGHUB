@@ -169,4 +169,3 @@ export const DeanApprovalsPage = () => {
     </MainLayout>
   );
 };
-};

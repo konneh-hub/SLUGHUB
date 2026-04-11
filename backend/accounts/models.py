@@ -23,6 +23,7 @@ class User(AbstractUser):
     roles = models.ManyToManyField(Role, blank=True)
     university = models.ForeignKey(University, on_delete=models.CASCADE, null=True, blank=True)
     is_registered = models.BooleanField(default=True)
+    phone = models.CharField(max_length=15, blank=True, null=True)
 
     def has_role(self, role_name):
         return self.roles.filter(name=role_name).exists()
@@ -67,6 +68,11 @@ class StudentProfile(models.Model):
         help_text="Academic classification based on CGPA"
     )
     classification_date = models.DateTimeField(null=True, blank=True)
+
+    # Document upload fields
+    passport_photo = models.ImageField(upload_to='student_documents/passport_photos/', null=True, blank=True)
+    birth_certificate = models.FileField(upload_to='student_documents/birth_certificates/', null=True, blank=True)
+    academic_certificates = models.FileField(upload_to='student_documents/academic_certificates/', null=True, blank=True)
 
     def get_cgpa_classification(self, cgpa_value):
         """

@@ -24,9 +24,23 @@ import CommunicationPage from '../pages/admin/CommunicationPage';
 import StudentDashboard from '../pages/student/StudentDashboard';
 import ResultsPage from '../pages/student/ResultsPage';
 import GpaPage from '../pages/student/GpaPage';
-import LecturerDashboard from '../pages/lecturer/LecturerDashboard';
-import ScoresPage from '../pages/lecturer/ScoresPage';
-import HodReviewPage from '../pages/hod/HodReviewPage';
+import CourseRegistrationPage from '../pages/student/CourseRegistrationPage';
+import MyCoursesPage from '../pages/student/MyCoursesPage';
+import AttendancePage from '../pages/student/AttendancePage';
+import ProfilePage from '../pages/student/ProfilePage';
+import StudentCommunicationPage from '../pages/student/CommunicationPage';
+import ResetPasswordPage from '../pages/ResetPasswordPage';
+import TermsPage from '../pages/TermsPage';
+import PrivacyPage from '../pages/PrivacyPage';
+import {
+  HODDashboardPage,
+  HODCourseManagementPage,
+  HODLecturerManagementPage,
+  HODStudentManagementPage,
+  HODResultsReviewPage,
+  HODTimetableManagementPage,
+  HODReportsPage,
+} from '../pages/hod';
 import ExamOfficerDashboard from '../pages/examOfficer/ExamOfficerApprovePage';
 import ExamOfficerRegistrationApprovalsPage from '../pages/examOfficer/ExamOfficerRegistrationApprovalsPage';
 import ExamOfficerRegistrationReportsPage from '../pages/examOfficer/ExamOfficerRegistrationReportsPage';
@@ -42,12 +56,23 @@ import ExamOfficerRecordsPage from '../pages/examOfficer/ExamOfficerRecordsPage'
 import ExamOfficerReportsPage from '../pages/examOfficer/ExamOfficerReportsPage';
 
 // Dean pages
-import DeanDashboardPage from '../pages/dean/DeanDashboardPage';
-import DeanFacultyManagementPage from '../pages/dean/DeanFacultyManagementPage';
-import DeanAcademicOversightPage from '../pages/dean/DeanAcademicOversightPage';
-import DeanStudentPerformancePage from '../pages/dean/DeanStudentPerformancePage';
-import DeanReportsPage from '../pages/dean/DeanReportsPage';
-import DeanApprovalsPage from '../pages/dean/DeanApprovalsPage';
+import { DeanDashboardPage } from '../pages/dean/DeanDashboardPage';
+import { DeanFacultyManagementPage } from '../pages/dean/DeanFacultyManagementPage';
+import { DeanAcademicOversightPage } from '../pages/dean/DeanAcademicOversightPage';
+import { DeanStudentPerformancePage } from '../pages/dean/DeanStudentPerformancePage';
+import { DeanReportsPage } from '../pages/dean/DeanReportsPage';
+import { DeanApprovalsPage } from '../pages/dean/DeanApprovalsPage';
+
+// Lecturer pages
+import {
+  LecturerDashboard,
+  ScoresPage,
+  LecturerCoursesPage,
+  LecturerClassManagementPage,
+  LecturerAssessmentsPage,
+  LecturerResultsSummaryPage,
+  LecturerCommunicationPage
+} from '../pages/lecturer';
 
 export const AppRoutes = () => {
   return (
@@ -56,6 +81,9 @@ export const AppRoutes = () => {
         {/* Public Routes */}
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
 
         {/* Protected Routes */}
@@ -144,10 +172,50 @@ export const AppRoutes = () => {
           }
         />
         <Route
+          path="/student/course-registration"
+          element={
+            <ProtectedRoute requiredRoles="student">
+              <CourseRegistrationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/my-courses"
+          element={
+            <ProtectedRoute requiredRoles="student">
+              <MyCoursesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/student/results"
           element={
             <ProtectedRoute requiredRoles="student">
               <ResultsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/attendance"
+          element={
+            <ProtectedRoute requiredRoles="student">
+              <AttendancePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/profile"
+          element={
+            <ProtectedRoute requiredRoles="student">
+              <ProfilePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/student/communication"
+          element={
+            <ProtectedRoute requiredRoles="student">
+              <StudentCommunicationPage />
             </ProtectedRoute>
           }
         />
@@ -170,6 +238,14 @@ export const AppRoutes = () => {
           }
         />
         <Route
+          path="/lecturer/courses"
+          element={
+            <ProtectedRoute requiredRoles="lecturer">
+              <LecturerCoursesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/lecturer/scores"
           element={
             <ProtectedRoute requiredRoles="lecturer">
@@ -177,13 +253,101 @@ export const AppRoutes = () => {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/lecturer/class-management/:courseId?"
+          element={
+            <ProtectedRoute requiredRoles="lecturer">
+              <LecturerClassManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/lecturer/assessments/:courseId"
+          element={
+            <ProtectedRoute requiredRoles="lecturer">
+              <LecturerAssessmentsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/lecturer/results-summary/:courseId"
+          element={
+            <ProtectedRoute requiredRoles="lecturer">
+              <LecturerResultsSummaryPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/lecturer/communication"
+          element={
+            <ProtectedRoute requiredRoles="lecturer">
+              <LecturerCommunicationPage />
+            </ProtectedRoute>
+          }
+        />
 
-        {/* HOD / Dean Routes */}
+        {/* HOD Routes */}
+        <Route
+          path="/hod/dashboard"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODDashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/courses"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODCourseManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/lecturers"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODLecturerManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/students"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODStudentManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/results-review"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODResultsReviewPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/timetable"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODTimetableManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/hod/reports"
+          element={
+            <ProtectedRoute requiredRoles="hod">
+              <HODReportsPage />
+            </ProtectedRoute>
+          }
+        />
         <Route
           path="/hod/review"
           element={
             <ProtectedRoute requiredRoles={['hod', 'dean']}>
-              <HodReviewPage />
+              <HODResultsReviewPage />
             </ProtectedRoute>
           }
         />

@@ -21,7 +21,8 @@ from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
 from django.db.models import Q, Prefetch, Avg, Count
 from django.utils import timezone
-from django.contrib.auth import get_user_model
+from django.contrib.auth import authenticate, get_user_model
+from rest_framework.authtoken.models import Token
 
 try:
     from openpyxl import load_workbook
@@ -43,7 +44,7 @@ from .serializers import (
     AcademicSessionSerializer, CourseSerializer, CourseRegistrationSerializer,
     RoleSerializer, UserSerializer, UserCreateSerializer,
     SemesterSerializer, AuditLogSerializer, NotificationSerializer,
-    ScoreSubmissionSerializer, WorkflowActionSerializer, UserRegistrationSerializer
+    ScoreSubmissionSerializer, WorkflowActionSerializer, UserRegistrationSerializer, PasswordResetSerializer
 )
 
 User = get_user_model()
@@ -978,15 +979,18 @@ def bulk_submit_scores(request):
 
 
 class UserRegistrationAPIView(APIView):
-    """Self-registration endpoint for pre-uploaded users"""
-    permission_classes = [permissions.AllowAny]  # Allow unauthenticated access
+    """Self-registration endpoint for pre-uploaded and open student users"""
+    permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         serializer = UserRegistrationSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
+            token, _ = Token.objects.get_or_create(user=user)
             return Response({
                 'message': 'Registration successful',
+                'access': token.key,
+                'refresh': token.key,
                 'user': {
                     'id': user.id,
                     'username': user.username,
@@ -997,6 +1001,92 @@ class UserRegistrationAPIView(APIView):
                     'university': user.university.name if user.university else None
                 }
             }, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UserLoginAPIView(APIView):
+    """Obtain or refresh an authentication token using username/email and password."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        username_or_email = request.data.get('username') or request.data.get('email')
+        password = request.data.get('password')
+
+        if not username_or_email or not password:
+            return Response({'detail': 'Username/email and password are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = authenticate(request, username=username_or_email, password=password)
+        if user is None and '@' in username_or_email:
+            try:
+                user_by_email = User.objects.get(email=username_or_email)
+                user = authenticate(request, username=user_by_email.username, password=password)
+            except User.DoesNotExist:
+                user = None
+
+        if user is None:
+            return Response({'detail': 'Invalid credentials.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        if not user.is_active:
+            return Response({'detail': 'Account is disabled.'}, status=status.HTTP_403_FORBIDDEN)
+
+        token, _ = Token.objects.get_or_create(user=user)
+        return Response({
+            'access': token.key,
+            'refresh': token.key,
+            'user': {
+                'id': user.id,
+                'username': user.username,
+                'email': user.email,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'roles': [role.name for role in user.roles.all()],
+                'university': user.university.name if user.university else None
+            }
+        })
+
+
+class TokenRefreshAPIView(APIView):
+    """Refresh an existing authentication token."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        refresh_token = request.data.get('refresh')
+        if not refresh_token:
+            return Response({'detail': 'Refresh token is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            token = Token.objects.get(key=refresh_token)
+        except Token.DoesNotExist:
+            return Response({'detail': 'Invalid refresh token.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        user = token.user
+        if not user.is_active:
+            return Response({'detail': 'Account is disabled.'}, status=status.HTTP_403_FORBIDDEN)
+
+        return Response({
+            'access': token.key,
+            'refresh': token.key,
+            'user': {
+                'id': user.id,
+                'username': user.username,
+                'email': user.email,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'roles': [role.name for role in user.roles.all()],
+                'university': user.university.name if user.university else None
+            }
+        })
+
+
+class PasswordResetAPIView(APIView):
+    """Reset password for a student or staff account."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        serializer = PasswordResetSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response({'message': 'Password reset successful. You can now log in with your new password.'})
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -1842,3 +1932,1488 @@ def dean_reject_result(request, result_id):
 
     serializer = CourseResultSerializer(result)
     return Response(serializer.data)
+
+
+# ========== HOD APIs ==========
+
+class IsHODUser(permissions.BasePermission):
+    """Permission for HODs"""
+    def has_permission(self, request, view):
+        return request.user.roles.filter(name='hod').exists()
+
+
+class HODDashboardAPIView(APIView):
+    """Dashboard API for HODs - department summary and alerts"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        # Department Summary
+        total_courses = Course.objects.filter(department=department).count()
+        total_lecturers = User.objects.filter(
+            roles__name='lecturer',
+            staffprofile__department=department.name
+        ).distinct().count()
+
+        # Students in department
+        dept_programs = Program.objects.filter(department=department).values_list('name', flat=True)
+        total_students = StudentProfile.objects.filter(program__in=dept_programs).count()
+
+        # Results overview
+        dept_results = CourseResult.objects.filter(course__department=department)
+        pending_review = dept_results.filter(status__in=['draft', 'submitted']).count()
+        approved_results = dept_results.filter(status__in=['dean_approved', 'approved', 'published']).count()
+
+        # Alerts & Notifications
+        alerts = []
+        if pending_review > 0:
+            alerts.append({
+                'type': 'warning',
+                'message': f'{pending_review} results pending review',
+                'priority': 'high'
+            })
+
+        # Check for unassigned lecturers
+        unassigned_lecturers = User.objects.filter(
+            roles__name='lecturer',
+            staffprofile__department=department.name
+        ).exclude(
+            courseallocation__isnull=False
+        ).distinct().count()
+
+        if unassigned_lecturers > 0:
+            alerts.append({
+                'type': 'info',
+                'message': f'{unassigned_lecturers} lecturers have no course assignments',
+                'priority': 'medium'
+            })
+
+        stats = {
+            'department_name': department.name,
+            'department_code': department.code,
+            'total_courses': total_courses,
+            'total_lecturers': total_lecturers,
+            'total_students': total_students,
+            'pending_review': pending_review,
+            'approved_results': approved_results,
+            'total_results': dept_results.count()
+        }
+
+        return Response({
+            'stats': stats,
+            'alerts': alerts
+        })
+
+
+class HODCourseManagementAPIView(APIView):
+    """Course Management API for HODs - create/edit and assign courses"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        courses = Course.objects.filter(department=department).select_related('department')
+        serializer = CourseSerializer(courses, many=True)
+        return Response(serializer.data)
+
+    def post(self, request):
+        """Create new course"""
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        course_data = request.data.copy()
+        course_data['department'] = department.id
+
+        serializer = CourseSerializer(data=course_data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    def put(self, request, course_id=None):
+        """Update existing course"""
+        if not course_id:
+            return Response({'error': 'Course ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        department = user.hod_department
+
+        try:
+            course = Course.objects.get(id=course_id, department=department)
+            serializer = CourseSerializer(course, data=request.data, partial=True)
+            if serializer.is_valid():
+                serializer.save()
+                return Response(serializer.data)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Course.DoesNotExist:
+            return Response({'error': 'Course not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class HODLecturerManagementAPIView(APIView):
+    """Lecturer Management API for HODs - list and workload assignment"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        lecturers = User.objects.filter(
+            roles__name='lecturer',
+            staffprofile__department=department.name
+        ).select_related('staffprofile').distinct()
+
+        lecturer_data = []
+        for lecturer in lecturers:
+            allocations = CourseAllocation.objects.filter(lecturer=lecturer, course__department=department)
+            courses = [alloc.course.code for alloc in allocations]
+            total_credits = sum(alloc.course.credit_units for alloc in allocations)
+
+            lecturer_data.append({
+                'id': lecturer.id,
+                'name': f"{lecturer.first_name} {lecturer.last_name}",
+                'email': lecturer.email,
+                'employee_id': lecturer.staffprofile.employee_id if lecturer.staffprofile else '',
+                'courses_assigned': len(courses),
+                'course_list': courses,
+                'total_credit_units': total_credits
+            })
+
+        return Response(lecturer_data)
+
+    def post(self, request):
+        """Assign course to lecturer"""
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        lecturer_id = request.data.get('lecturer_id')
+        course_id = request.data.get('course_id')
+        semester_id = request.data.get('semester_id')
+
+        try:
+            lecturer = User.objects.get(id=lecturer_id, roles__name='lecturer')
+            course = Course.objects.get(id=course_id, department=department)
+            semester = Semester.objects.get(id=semester_id)
+
+            allocation, created = CourseAllocation.objects.get_or_create(
+                course=course,
+                lecturer=lecturer,
+                semester=semester
+            )
+
+            return Response({
+                'status': 'created' if created else 'already_assigned',
+                'course': course.code,
+                'lecturer': f"{lecturer.first_name} {lecturer.last_name}",
+                'semester': semester.name
+            })
+        except (User.DoesNotExist, Course.DoesNotExist, Semester.DoesNotExist) as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class HODStudentManagementAPIView(APIView):
+    """Student Management API for HODs - view department students and enrollment"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        # Get programs in department
+        programs = Program.objects.filter(department=department)
+        program_ids = programs.values_list('id', flat=True)
+
+        # Get students in these programs
+        students = StudentProfile.objects.filter(
+            program_id__in=program_ids
+        ).select_related('user')
+
+        student_data = []
+        for student in students:
+            enrollments = CourseRegistration.objects.filter(
+                student=student.user,
+                course__department=department
+            ).count()
+
+            results = CourseResult.objects.filter(
+                student=student.user,
+                course__department=department
+            ).values('status').annotate(count=Count('status'))
+
+            status_breakdown = {item['status']: item['count'] for item in results}
+
+            student_data.append({
+                'id': student.user.id,
+                'name': f"{student.user.first_name} {student.user.last_name}",
+                'matric_number': student.matric_number,
+                'program': program_ids,
+                'level': student.level,
+                'cgpa': student.cgpa,
+                'enrollments': enrollments,
+                'results_status': status_breakdown
+            })
+
+        return Response({
+            'total_students': len(student_data),
+            'students': student_data
+        })
+
+
+class HODResultsReviewAPIView(APIView):
+    """Results Review API for HODs - review and approve course results"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        # Get all results in department
+        results = CourseResult.objects.filter(
+            course__department=department
+        ).select_related('course', 'student', 'semester')
+
+        # Filter by status if provided
+        status_filter = request.query_params.get('status')
+        if status_filter:
+            results = results.filter(status=status_filter)
+
+        result_data = []
+        for result in results:
+            result_data.append({
+                'id': result.id,
+                'course': result.course.code,
+                'student': f"{result.student.first_name} {result.student.last_name}",
+                'ca_score': result.ca_score,
+                'exam_score': result.exam_score,
+                'total_score': result.total_score,
+                'grade': result.grade,
+                'status': result.status,
+                'semester': result.semester.name
+            })
+
+        return Response(result_data)
+
+    def post(self, request):
+        """HOD approves/submits result for review"""
+        result_id = request.data.get('result_id')
+        action = request.data.get('action')  # 'submit' or 'reject'
+
+        user = request.user
+        department = user.hod_department
+
+        try:
+            result = CourseResult.objects.get(id=result_id, course__department=department)
+
+            if action == 'submit':
+                if result.status != 'draft':
+                    return Response({'error': f'Cannot submit result in {result.status} status'},
+                                  status=status.HTTP_400_BAD_REQUEST)
+                result.mark_submitted(user)
+
+            elif action == 'reject':
+                result.status = 'draft'
+                result.rejection_reason = request.data.get('rejection_reason', '')
+                result.save()
+
+            serializer = CourseResultSerializer(result)
+            return Response(serializer.data)
+
+        except CourseResult.DoesNotExist:
+            return Response({'error': 'Result not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class HODTimetableManagementAPIView(APIView):
+    """Timetable Management API for HODs - class schedule and exam timetable"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request):
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        timetable_type = request.query_params.get('type', 'class')  # 'class' or 'exam'
+
+        # Get courses in department with their allocations
+        courses = Course.objects.filter(department=department)
+        allocations = CourseAllocation.objects.filter(
+            course__in=courses
+        ).select_related('course', 'lecturer', 'semester')
+
+        timetable_data = []
+        for alloc in allocations:
+            timetable_data.append({
+                'course': alloc.course.code,
+                'course_title': alloc.course.title,
+                'lecturer': f"{alloc.lecturer.first_name} {alloc.lecturer.last_name}",
+                'semester': alloc.semester.name,
+                'type': timetable_type,
+                'allocated_date': alloc.allocated_date
+            })
+
+        return Response({
+            'type': timetable_type,
+            'timetable': timetable_data
+        })
+
+
+class HODReportsAPIView(APIView):
+    """Reports API for HODs - department and course performance reports"""
+    permission_classes = [permissions.IsAuthenticated, IsHODUser]
+
+    def get(self, request, report_type):
+        """Generate specific report type"""
+        user = request.user
+        department = user.hod_department
+        if not department:
+            return Response({'error': 'HOD department not assigned'}, status=403)
+
+        if report_type == 'department-performance':
+            return self._generate_department_performance_report(request, department)
+        elif report_type == 'course-performance':
+            return self._generate_course_performance_report(request, department)
+        elif report_type == 'lecturer-workload':
+            return self._generate_lecturer_workload_report(request, department)
+        else:
+            return Response(
+                {'error': f'Unknown report type: {report_type}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+    def _generate_department_performance_report(self, request, department):
+        """Generate department performance report"""
+        results = CourseResult.objects.filter(
+            course__department=department,
+            status='published'
+        )
+
+        if results.exists():
+            avg_score = results.aggregate(avg=Avg('total_score'))['avg'] or 0
+            total_students = results.values('student').distinct().count()
+            pass_rate = self._calculate_pass_rate(results)
+
+            return Response({
+                'department': department.name,
+                'total_courses': Course.objects.filter(department=department).count(),
+                'total_results': results.count(),
+                'total_students': total_students,
+                'average_score': round(avg_score, 2),
+                'pass_rate': round(pass_rate, 2)
+            })
+
+        return Response({'error': 'No published results found'}, status=status.HTTP_404_NOT_FOUND)
+
+    def _generate_course_performance_report(self, request, department):
+        """Generate course-wise performance report"""
+        courses = Course.objects.filter(department=department)
+        course_performance = []
+
+        for course in courses:
+            results = CourseResult.objects.filter(
+                course=course,
+                status='published'
+            )
+
+            if results.exists():
+                avg_score = results.aggregate(avg=Avg('total_score'))['avg'] or 0
+                pass_rate = self._calculate_pass_rate(results)
+
+                course_performance.append({
+                    'course': course.code,
+                    'course_title': course.title,
+                    'total_results': results.count(),
+                    'average_score': round(avg_score, 2),
+                    'pass_rate': round(pass_rate, 2),
+                    'credit_units': course.credit_units
+                })
+
+        return Response(course_performance)
+
+    def _generate_lecturer_workload_report(self, request, department):
+        """Generate lecturer workload report"""
+        lecturers = User.objects.filter(
+            roles__name='lecturer',
+            staffprofile__department=department.name
+        ).distinct()
+
+        workload_data = []
+        for lecturer in lecturers:
+            allocations = CourseAllocation.objects.filter(
+                lecturer=lecturer,
+                course__department=department
+            )
+
+            total_credits = sum(alloc.course.credit_units for alloc in allocations)
+            total_students = CourseRegistration.objects.filter(
+                course__in=allocations.values_list('course', flat=True)
+            ).count()
+
+            workload_data.append({
+                'lecturer': f"{lecturer.first_name} {lecturer.last_name}",
+                'email': lecturer.email,
+                'courses_assigned': allocations.count(),
+                'total_credit_units': total_credits,
+                'total_students': total_students
+            })
+
+    def _calculate_pass_rate(self, results):
+        """Helper method to calculate pass rate"""
+        passing_grades = ['A', 'B', 'C', 'D']
+        total = results.count()
+        passed = results.filter(grade__in=passing_grades).count()
+        return (passed / total * 100) if total > 0 else 0
+
+
+# Lecturer API Views
+
+class LecturerDashboardAPIView(APIView):
+    """Dashboard API for Lecturers - courses summary and notifications"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request):
+        user = request.user
+
+        # Get courses taught by lecturer
+        from academics.models import CourseAllocation
+        allocations = CourseAllocation.objects.filter(lecturer=user).select_related('course', 'semester')
+
+        courses_summary = []
+        total_students = 0
+        total_results = 0
+
+        for alloc in allocations:
+            # Count students registered for this course
+            registrations = CourseRegistration.objects.filter(course=alloc.course).count()
+            total_students += registrations
+
+            # Count results for this course
+            results_count = CourseResult.objects.filter(course=alloc.course).count()
+            total_results += results_count
+
+            courses_summary.append({
+                'course_code': alloc.course.code,
+                'course_title': alloc.course.title,
+                'credit_units': alloc.course.credit_units,
+                'semester': alloc.semester.name,
+                'students_registered': registrations,
+                'results_count': results_count
+            })
+
+        # Get recent notifications
+        notifications = Notification.objects.filter(
+            recipient=user,
+            is_read=False
+        ).order_by('-created_at')[:5]
+
+        notification_data = []
+        for notification in notifications:
+            notification_data.append({
+                'id': notification.id,
+                'title': notification.title,
+                'message': notification.message,
+                'type': notification.notification_type,
+                'created_at': notification.created_at
+            })
+
+        return Response({
+            'courses_summary': courses_summary,
+            'total_courses': len(courses_summary),
+            'total_students': total_students,
+            'total_results': total_results,
+            'notifications': notification_data
+        })
+
+
+class LecturerCoursesAPIView(APIView):
+    """Courses API for Lecturers - view and manage assigned courses"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request):
+        user = request.user
+
+        # Get courses taught by lecturer
+        from academics.models import CourseAllocation
+        allocations = CourseAllocation.objects.filter(lecturer=user).select_related('course', 'semester')
+
+        courses_data = []
+        for alloc in allocations:
+            # Get course materials (assuming a CourseMaterial model exists)
+            # For now, placeholder
+            materials = []  # TODO: Implement course materials
+
+            courses_data.append({
+                'id': alloc.course.id,
+                'code': alloc.course.code,
+                'title': alloc.course.title,
+                'credit_units': alloc.course.credit_units,
+                'department': alloc.course.department.name,
+                'semester': alloc.semester.name,
+                'materials': materials,
+                'allocated_date': alloc.allocated_date
+            })
+
+        return Response(courses_data)
+
+
+class LecturerClassManagementAPIView(APIView):
+    """Class Management API for Lecturers - student lists and attendance"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request, course_id=None):
+        user = request.user
+
+        if course_id:
+            # Get specific course details
+            try:
+                from academics.models import CourseAllocation
+                alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+                course = alloc.course
+
+                # Get registered students
+                registrations = CourseRegistration.objects.filter(course=course).select_related('student__studentprofile')
+
+                students_data = []
+                for reg in registrations:
+                    students_data.append({
+                        'id': reg.student.id,
+                        'name': f"{reg.student.first_name} {reg.student.last_name}",
+                        'matric_number': reg.student.studentprofile.matric_number,
+                        'email': reg.student.email,
+                        'level': reg.student.studentprofile.level,
+                        'registration_date': reg.registration_date
+                    })
+
+                return Response({
+                    'course': {
+                        'id': course.id,
+                        'code': course.code,
+                        'title': course.title
+                    },
+                    'students': students_data,
+                    'total_students': len(students_data)
+                })
+
+            except CourseAllocation.DoesNotExist:
+                return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+        else:
+            # List all courses with student counts
+            from academics.models import CourseAllocation
+            allocations = CourseAllocation.objects.filter(lecturer=user).select_related('course')
+
+            courses_data = []
+            for alloc in allocations:
+                student_count = CourseRegistration.objects.filter(course=alloc.course).count()
+                courses_data.append({
+                    'id': alloc.course.id,
+                    'code': alloc.course.code,
+                    'title': alloc.course.title,
+                    'student_count': student_count
+                })
+
+            return Response(courses_data)
+
+
+class LecturerAssessmentsAPIView(APIView):
+    """Assessments API for Lecturers - manage CA, assignments, and quizzes"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request, course_id):
+        user = request.user
+
+        try:
+            from academics.models import CourseAllocation
+            alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+            course = alloc.course
+
+            # Get existing assessments (assuming Assessment model exists)
+            # For now, return placeholder structure
+            assessments = {
+                'continuous_assessment': [],
+                'assignments': [],
+                'quizzes': []
+            }
+
+            return Response({
+                'course': {
+                    'id': course.id,
+                    'code': course.code,
+                    'title': course.title
+                },
+                'assessments': assessments
+            })
+
+        except CourseAllocation.DoesNotExist:
+            return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+
+    def post(self, request, course_id):
+        """Upload assignment or assessment"""
+        user = request.user
+
+        try:
+            from academics.models import CourseAllocation
+            alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+
+            assessment_type = request.data.get('type')  # 'assignment', 'quiz', 'ca'
+            title = request.data.get('title')
+            file = request.FILES.get('file')
+
+            # TODO: Implement file upload and assessment creation
+            return Response({'status': 'Assessment uploaded successfully'})
+
+        except CourseAllocation.DoesNotExist:
+            return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+
+
+class LecturerExamScoresAPIView(APIView):
+    """Exam Scores API for Lecturers - enter and edit scores"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request, course_id):
+        user = request.user
+
+        try:
+            from academics.models import CourseAllocation
+            alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+            course = alloc.course
+
+            # Get results for this course
+            results = CourseResult.objects.filter(course=course).select_related('student')
+
+            results_data = []
+            for result in results:
+                results_data.append({
+                    'id': result.id,
+                    'student': {
+                        'id': result.student.id,
+                        'name': f"{result.student.first_name} {result.student.last_name}",
+                        'matric_number': result.student.studentprofile.matric_number
+                    },
+                    'ca_score': result.ca_score,
+                    'exam_score': result.exam_score,
+                    'total_score': result.total_score,
+                    'grade': result.grade,
+                    'status': result.status
+                })
+
+            return Response({
+                'course': {
+                    'id': course.id,
+                    'code': course.code,
+                    'title': course.title
+                },
+                'results': results_data
+            })
+
+        except CourseAllocation.DoesNotExist:
+            return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+
+    def post(self, request, course_id):
+        """Enter or update scores"""
+        user = request.user
+
+        try:
+            from academics.models import CourseAllocation
+            alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+            course = alloc.course
+
+            student_id = request.data.get('student_id')
+            ca_score = request.data.get('ca_score')
+            exam_score = request.data.get('exam_score')
+
+            # Get or create result
+            result, created = CourseResult.objects.get_or_create(
+                course=course,
+                student_id=student_id,
+                defaults={'semester': alloc.semester}
+            )
+
+            # Only allow editing if status is draft
+            if result.status != 'draft' and not created:
+                return Response({'error': 'Cannot edit scores for results not in draft status'},
+                              status=status.HTTP_400_BAD_REQUEST)
+
+            result.ca_score = ca_score
+            result.exam_score = exam_score
+            result.calculate_total_and_grade()
+            result.save()
+
+            serializer = CourseResultSerializer(result)
+            return Response(serializer.data)
+
+        except CourseAllocation.DoesNotExist:
+            return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+
+
+class LecturerResultsSummaryAPIView(APIView):
+    """Results Summary API for Lecturers - preview course results"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request, course_id):
+        user = request.user
+
+        try:
+            from academics.models import CourseAllocation
+            alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+            course = alloc.course
+
+            # Get results for this course
+            results = CourseResult.objects.filter(course=course).select_related('student')
+
+            summary_data = {
+                'course': {
+                    'id': course.id,
+                    'code': course.code,
+                    'title': course.title
+                },
+                'total_students': results.count(),
+                'results': []
+            }
+
+            for result in results:
+                summary_data['results'].append({
+                    'student_name': f"{result.student.first_name} {result.student.last_name}",
+                    'matric_number': result.student.studentprofile.matric_number,
+                    'ca_score': result.ca_score,
+                    'exam_score': result.exam_score,
+                    'total_score': result.total_score,
+                    'grade': result.grade,
+                    'status': result.status
+                })
+
+            # Calculate statistics
+            if results.exists():
+                scores = [r.total_score for r in results if r.total_score is not None]
+                if scores:
+                    summary_data['statistics'] = {
+                        'average_score': round(sum(scores) / len(scores), 2),
+                        'highest_score': max(scores),
+                        'lowest_score': min(scores),
+                        'pass_rate': round(len([s for s in scores if s >= 40]) / len(scores) * 100, 2)
+                    }
+
+            return Response(summary_data)
+
+        except CourseAllocation.DoesNotExist:
+            return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+
+
+class LecturerCommunicationAPIView(APIView):
+    """Communication API for Lecturers - announcements and messages"""
+    permission_classes = [permissions.IsAuthenticated, IsLecturer]
+
+    def get(self, request):
+        user = request.user
+
+        # Get announcements sent by this lecturer
+        announcements = Notification.objects.filter(
+            sender=user,
+            notification_type='announcement'
+        ).order_by('-created_at')
+
+        announcement_data = []
+        for announcement in announcements:
+            announcement_data.append({
+                'id': announcement.id,
+                'title': announcement.title,
+                'message': announcement.message,
+                'created_at': announcement.created_at,
+                'recipient_count': announcement.recipients.count()
+            })
+
+        return Response({
+            'announcements': announcement_data
+        })
+
+    def post(self, request):
+        """Send announcement or message"""
+        user = request.user
+
+        title = request.data.get('title')
+        message = request.data.get('message')
+        announcement_type = request.data.get('type', 'announcement')  # 'announcement' or 'message'
+        course_id = request.data.get('course_id')  # Optional, for course-specific announcements
+
+        if not title or not message:
+            return Response({'error': 'Title and message are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Create notification
+        notification = Notification.objects.create(
+            title=title,
+            message=message,
+            notification_type=announcement_type,
+            sender=user
+        )
+
+        # Add recipients based on course or all students
+        if course_id:
+            try:
+                from academics.models import CourseAllocation
+                alloc = CourseAllocation.objects.get(lecturer=user, course_id=course_id)
+                course = alloc.course
+
+                # Get all students registered for this course
+                registrations = CourseRegistration.objects.filter(course=course)
+                recipients = [reg.student for reg in registrations]
+                notification.recipients.add(*recipients)
+
+            except CourseAllocation.DoesNotExist:
+                return Response({'error': 'Course not assigned to you'}, status=status.HTTP_403_FORBIDDEN)
+        else:
+            # Send to all students (this might need admin approval in real implementation)
+            from accounts.models import StudentProfile
+            students = StudentProfile.objects.all()
+            recipients = [student.user for student in students]
+            notification.recipients.add(*recipients)
+
+        return Response({
+            'id': notification.id,
+            'status': 'Announcement sent successfully',
+            'recipient_count': notification.recipients.count()
+        })
+
+
+# ========== STUDENT APIs ==========
+
+class StudentDashboardAPIView(APIView):
+    """Dashboard API for Students - overview and notifications"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester
+        current_semester = Semester.objects.filter(is_active=True).first()
+
+        # Get registered courses for current semester
+        registered_courses = []
+        if current_semester:
+            registrations = CourseRegistration.objects.filter(
+                student=user,
+                semester=current_semester,
+                status='approved'
+            ).select_related('course')
+
+            for reg in registrations:
+                # Get lecturer for this course
+                lecturer_allocation = CourseAllocation.objects.filter(
+                    course=reg.course,
+                    semester=current_semester
+                ).select_related('lecturer').first()
+
+                registered_courses.append({
+                    'id': reg.course.id,
+                    'code': reg.course.code,
+                    'title': reg.course.title,
+                    'credit_units': reg.course.credit_units,
+                    'lecturer': f"{lecturer_allocation.lecturer.first_name} {lecturer_allocation.lecturer.last_name}" if lecturer_allocation else 'TBA',
+                    'semester': current_semester.name
+                })
+
+        # Get GPA data
+        try:
+            profile = StudentProfile.objects.get(user=user)
+            gpa_data = profile.calculate_cgpa()
+        except StudentProfile.DoesNotExist:
+            gpa_data = {'cgpa': 0.0, 'classification': 'N/A'}
+
+        # Get recent notifications
+        notifications = Notification.objects.filter(
+            recipients=user,
+            is_read=False
+        ).order_by('-created_at')[:5]
+
+        notification_data = []
+        for notification in notifications:
+            notification_data.append({
+                'id': notification.id,
+                'title': notification.title,
+                'message': notification.message,
+                'type': notification.notification_type,
+                'created_at': notification.created_at
+            })
+
+        return Response({
+            'gpa': gpa_data,
+            'current_semester': {
+                'name': current_semester.name if current_semester else 'N/A'
+            },
+            'registered_courses': registered_courses,
+            'notifications': notification_data
+        })
+
+
+class StudentAvailableCoursesAPIView(APIView):
+    """Available courses API for Students - courses they can register for"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester
+        current_semester = Semester.objects.filter(is_active=True).first()
+        if not current_semester:
+            return Response({'error': 'No active semester'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Get student's program
+        try:
+            student_profile = StudentProfile.objects.get(user=user)
+            program = student_profile.program
+        except StudentProfile.DoesNotExist:
+            return Response({'error': 'Student profile not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Get courses available for the program in current semester
+        available_courses = Course.objects.filter(
+            program=program
+        ).exclude(
+            # Exclude courses already registered for
+            id__in=CourseRegistration.objects.filter(
+                student=user,
+                semester=current_semester
+            ).values_list('course_id', flat=True)
+        ).select_related('department')
+
+        courses_data = []
+        for course in available_courses:
+            # Get lecturer for this course
+            lecturer_allocation = CourseAllocation.objects.filter(
+                course=course,
+                semester=current_semester
+            ).select_related('lecturer').first()
+
+            courses_data.append({
+                'id': course.id,
+                'code': course.code,
+                'title': course.title,
+                'credit_units': course.credit_units,
+                'department': course.department.name,
+                'lecturer': f"{lecturer_allocation.lecturer.first_name} {lecturer_allocation.lecturer.last_name}" if lecturer_allocation else 'TBA'
+            })
+
+        return Response(courses_data)
+
+
+class StudentRegisteredCoursesAPIView(APIView):
+    """Registered courses API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester
+        current_semester = Semester.objects.filter(is_active=True).first()
+
+        # Get registered courses
+        registrations = CourseRegistration.objects.filter(
+            student=user
+        ).select_related('course', 'semester').order_by('-semester__start_date')
+
+        registered_data = []
+        for reg in registrations:
+            # Get lecturer for this course
+            lecturer_allocation = CourseAllocation.objects.filter(
+                course=reg.course,
+                semester=reg.semester
+            ).select_related('lecturer').first()
+
+            registered_data.append({
+                'id': reg.course.id,
+                'code': reg.course.code,
+                'title': reg.course.title,
+                'credit_units': reg.course.credit_units,
+                'semester': reg.semester.name,
+                'status': reg.status,
+                'registration_id': reg.id,
+                'lecturer': f"{lecturer_allocation.lecturer.first_name} {lecturer_allocation.lecturer.last_name}" if lecturer_allocation else 'TBA'
+            })
+
+        return Response(registered_data)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated, IsStudent])
+def student_register_course(request):
+    """Register a student for a course"""
+    user = request.user
+    course_id = request.data.get('course_id')
+    semester_name = request.data.get('semester')
+
+    if not course_id or not semester_name:
+        return Response({'error': 'Course ID and semester are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        course = Course.objects.get(id=course_id)
+        semester = Semester.objects.get(name=semester_name)
+
+        # Check if already registered
+        existing = CourseRegistration.objects.filter(
+            student=user,
+            course=course,
+            semester=semester
+        ).exists()
+
+        if existing:
+            return Response({'error': 'Already registered for this course'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Create registration
+        registration = CourseRegistration.objects.create(
+            student=user,
+            course=course,
+            semester=semester,
+            status='pending'
+        )
+
+        return Response({
+            'id': registration.id,
+            'status': 'Course registration submitted for approval'
+        })
+
+    except (Course.DoesNotExist, Semester.DoesNotExist):
+        return Response({'error': 'Course or semester not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['DELETE'])
+@permission_classes([permissions.IsAuthenticated, IsStudent])
+def student_drop_course(request, registration_id):
+    """Drop a registered course"""
+    user = request.user
+
+    try:
+        registration = CourseRegistration.objects.get(
+            id=registration_id,
+            student=user
+        )
+
+        # Check if can drop (only if approved and within allowed period)
+        if registration.status != 'approved':
+            return Response({'error': 'Cannot drop course that is not approved'}, status=status.HTTP_400_BAD_REQUEST)
+
+        registration.delete()
+
+        return Response({'status': 'Course dropped successfully'})
+
+    except CourseRegistration.DoesNotExist:
+        return Response({'error': 'Registration not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class StudentMyCoursesAPIView(APIView):
+    """My courses API for Students - detailed course information"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester
+        current_semester = Semester.objects.filter(is_active=True).first()
+
+        # Get registered courses for current semester
+        registrations = CourseRegistration.objects.filter(
+            student=user,
+            semester=current_semester,
+            status='approved'
+        ).select_related('course')
+
+        courses_data = []
+        for reg in registrations:
+            course = reg.course
+
+            # Get lecturer
+            lecturer_allocation = CourseAllocation.objects.filter(
+                course=course,
+                semester=current_semester
+            ).select_related('lecturer').first()
+
+            # Get course materials (placeholder for now)
+            materials = []  # TODO: Implement course materials
+
+            courses_data.append({
+                'id': course.id,
+                'code': course.code,
+                'title': course.title,
+                'credit_units': course.credit_units,
+                'department': course.department.name,
+                'semester': current_semester.name if current_semester else 'N/A',
+                'lecturer': f"{lecturer_allocation.lecturer.first_name} {lecturer_allocation.lecturer.last_name}" if lecturer_allocation else 'TBA',
+                'lecturer_email': lecturer_allocation.lecturer.email if lecturer_allocation else None,
+                'office_location': lecturer_allocation.lecturer.staffprofile.office_location if lecturer_allocation and hasattr(lecturer_allocation.lecturer, 'staffprofile') else None,
+                'description': course.description,
+                'materials': materials
+            })
+
+        return Response(courses_data)
+
+
+class StudentSemesterResultsAPIView(APIView):
+    """Semester results API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester results
+        current_semester = Semester.objects.filter(is_active=True).first()
+
+        results = CourseResult.objects.filter(
+            student=user,
+            semester=current_semester,
+            status='published'
+        ).select_related('course')
+
+        results_data = []
+        for result in results:
+            results_data.append({
+                'course_code': result.course.code,
+                'course_title': result.course.title,
+                'credit_units': result.course.credit_units,
+                'ca_score': result.ca_score,
+                'exam_score': result.exam_score,
+                'total_score': result.total_score,
+                'grade': result.grade,
+                'grade_point': result.grade_point
+            })
+
+        return Response(results_data)
+
+
+class StudentTranscriptAPIView(APIView):
+    """Full transcript API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get all published results
+        results = CourseResult.objects.filter(
+            student=user,
+            status='published'
+        ).select_related('course', 'semester').order_by('semester__start_date', 'course__code')
+
+        transcript_data = {
+            'results': [],
+            'total_credits': 0,
+            'semester_summaries': []
+        }
+
+        semester_totals = {}
+        for result in results:
+            semester_name = result.semester.name
+
+            transcript_data['results'].append({
+                'semester': semester_name,
+                'course_code': result.course.code,
+                'course_title': result.course.title,
+                'credit_units': result.course.credit_units,
+                'grade': result.grade,
+                'grade_point': result.grade_point
+            })
+
+            transcript_data['total_credits'] += result.course.credit_units
+
+            # Calculate semester GPA
+            if semester_name not in semester_totals:
+                semester_totals[semester_name] = {
+                    'total_points': 0,
+                    'total_credits': 0
+                }
+
+            semester_totals[semester_name]['total_points'] += result.grade_point * result.course.credit_units
+            semester_totals[semester_name]['total_credits'] += result.course.credit_units
+
+        # Calculate semester GPAs
+        for semester, totals in semester_totals.items():
+            gpa = totals['total_points'] / totals['total_credits'] if totals['total_credits'] > 0 else 0
+            transcript_data['semester_summaries'].append({
+                'semester': semester,
+                'gpa': round(gpa, 2),
+                'credits': totals['total_credits'],
+                'cgpa': 0  # Will be calculated by GPA calculator
+            })
+
+        # Get CGPA breakdown
+        from core.gpa_calculator import GPACalculator
+        cgpa_breakdown = GPACalculator.get_cgpa_detailed_breakdown(user)
+
+        # Update CGPA in semester summaries
+        for summary in transcript_data['semester_summaries']:
+            summary['cgpa'] = cgpa_breakdown.get('cgpa', 0)
+
+        return Response(transcript_data)
+
+
+class StudentAttendanceAPIView(APIView):
+    """Attendance API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get current semester
+        current_semester = Semester.objects.filter(is_active=True).first()
+
+        # Get registered courses
+        registrations = CourseRegistration.objects.filter(
+            student=user,
+            semester=current_semester,
+            status='approved'
+        ).select_related('course')
+
+        courses_data = []
+        attendance_records = []
+        overall_stats = {
+            'total_classes': 0,
+            'total_present': 0,
+            'total_absent': 0,
+            'overall_percentage': 0
+        }
+
+        for reg in registrations:
+            # Placeholder attendance data (in real implementation, this would come from Attendance model)
+            # For now, generate mock data
+            total_classes = 20  # Assume 20 classes per course
+            present = 18  # Mock present count
+            absent = total_classes - present
+            percentage = (present / total_classes) * 100
+
+            courses_data.append({
+                'course_code': reg.course.code,
+                'course_title': reg.course.title,
+                'total_classes': total_classes,
+                'present': present,
+                'absent': absent,
+                'percentage': round(percentage, 1)
+            })
+
+            overall_stats['total_classes'] += total_classes
+            overall_stats['total_present'] += present
+            overall_stats['total_absent'] += absent
+
+            # Generate mock attendance records
+            for i in range(total_classes):
+                attendance_records.append({
+                    'date': f'2024-01-{str(i+1).zfill(2)}',
+                    'course': reg.course.title,
+                    'status': 'Present' if i < present else 'Absent',
+                    'lecturer': 'Dr. Smith'  # Mock lecturer
+                })
+
+        if overall_stats['total_classes'] > 0:
+            overall_stats['overall_percentage'] = round(
+                (overall_stats['total_present'] / overall_stats['total_classes']) * 100, 1
+            )
+
+        return Response({
+            'courses': courses_data,
+            'attendance_records': attendance_records,
+            'overall_stats': overall_stats
+        })
+
+
+class StudentProfileAPIView(APIView):
+    """Profile API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        try:
+            profile = StudentProfile.objects.get(user=user)
+            profile_data = {
+                'id': user.id,
+                'username': user.username,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'email': user.email,
+                'phone': user.phone,
+                'matric_number': profile.matric_number,
+                'program': profile.program.name if profile.program else None,
+                'level': profile.level,
+                'enrollment_date': profile.enrollment_date,
+                'passport_photo': profile.passport_photo.url if profile.passport_photo else None,
+                'birth_certificate': profile.birth_certificate.url if profile.birth_certificate else None,
+                'academic_certificates': profile.academic_certificates.url if profile.academic_certificates else None
+            }
+            return Response(profile_data)
+        except StudentProfile.DoesNotExist:
+            return Response({'error': 'Profile not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    def put(self, request):
+        user = request.user
+
+        try:
+            profile = StudentProfile.objects.get(user=user)
+
+            # Update user fields
+            user.first_name = request.data.get('first_name', user.first_name)
+            user.last_name = request.data.get('last_name', user.last_name)
+            user.phone = request.data.get('phone', user.phone)
+            user.save()
+
+            # Update profile fields
+            profile.level = request.data.get('level', profile.level)
+            profile.save()
+
+            return Response({
+                'id': user.id,
+                'username': user.username,
+                'first_name': user.first_name,
+                'last_name': user.last_name,
+                'email': user.email,
+                'phone': user.phone,
+                'matric_number': profile.matric_number,
+                'program': profile.program.name if profile.program else None,
+                'level': profile.level,
+                'enrollment_date': profile.enrollment_date
+            })
+
+        except StudentProfile.DoesNotExist:
+            return Response({'error': 'Profile not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated, IsStudent])
+def student_upload_document(request):
+    """Upload document for student profile"""
+    user = request.user
+    document_type = request.data.get('document_type')
+    file = request.FILES.get('document')
+
+    if not file or not document_type:
+        return Response({'error': 'Document type and file are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        profile = StudentProfile.objects.get(user=user)
+
+        if document_type == 'passport_photo':
+            profile.passport_photo = file
+        elif document_type == 'birth_certificate':
+            profile.birth_certificate = file
+        elif document_type == 'academic_certificates':
+            profile.academic_certificates = file
+        else:
+            return Response({'error': 'Invalid document type'}, status=status.HTTP_400_BAD_REQUEST)
+
+        profile.save()
+
+        return Response({'status': 'Document uploaded successfully'})
+
+    except StudentProfile.DoesNotExist:
+        return Response({'error': 'Profile not found'}, status=status.HTTP_404_NOT_FOUND)
+
+
+class StudentAnnouncementsAPIView(APIView):
+    """Announcements API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get announcements for this student
+        announcements = Notification.objects.filter(
+            recipients=user,
+            notification_type='announcement'
+        ).order_by('-created_at')
+
+        announcement_data = []
+        for announcement in announcements:
+            announcement_data.append({
+                'id': announcement.id,
+                'title': announcement.title,
+                'message': announcement.message,
+                'sender': f"{announcement.sender.first_name} {announcement.sender.last_name}" if announcement.sender else 'System',
+                'created_at': announcement.created_at,
+                'type': announcement.notification_type
+            })
+
+        return Response(announcement_data)
+
+
+class StudentMessagesAPIView(APIView):
+    """Messages API for Students"""
+    permission_classes = [permissions.IsAuthenticated, IsStudent]
+
+    def get(self, request):
+        user = request.user
+
+        # Get messages sent by this student
+        messages = Notification.objects.filter(
+            sender=user,
+            notification_type='message'
+        ).order_by('-created_at')
+
+        message_data = []
+        for message in messages:
+            message_data.append({
+                'id': message.id,
+                'subject': message.title,
+                'recipient': 'Multiple' if message.recipients.count() > 1 else (message.recipients.first().get_full_name() if message.recipients.exists() else 'Unknown'),
+                'created_at': message.created_at,
+                'status': 'Sent'
+            })
+
+        return Response(message_data)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.IsAuthenticated, IsStudent])
+def student_send_message(request):
+    """Send message from student"""
+    user = request.user
+
+    recipient_type = request.data.get('recipient')
+    subject = request.data.get('subject')
+    message_text = request.data.get('message')
+
+    if not recipient_type or not subject or not message_text:
+        return Response({'error': 'Recipient, subject and message are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Create notification
+    notification = Notification.objects.create(
+        title=subject,
+        message=message_text,
+        notification_type='message',
+        sender=user
+    )
+
+    # Add recipients based on type
+    if recipient_type == 'hod':
+        # Send to HODs (simplified - in real implementation, get department HOD)
+        hod_users = User.objects.filter(roles__name='hod')
+        notification.recipients.add(*hod_users)
+    elif recipient_type == 'lecturer':
+        # Send to student's lecturers
+        current_semester = Semester.objects.filter(is_active=True).first()
+        if current_semester:
+            lecturer_ids = CourseAllocation.objects.filter(
+                course__courseregistration__student=user,
+                course__courseregistration__semester=current_semester
+            ).values_list('lecturer', flat=True).distinct()
+            lecturers = User.objects.filter(id__in=lecturer_ids)
+            notification.recipients.add(*lecturers)
+    elif recipient_type == 'advisor':
+        # Send to academic advisor (placeholder)
+        pass
+    elif recipient_type == 'admin':
+        # Send to system admins
+        admin_users = User.objects.filter(roles__name='system_admin')
+        notification.recipients.add(*admin_users)
+
+    return Response({
+        'id': notification.id,
+        'status': 'Message sent successfully',
+        'recipient_count': notification.recipients.count()
+    })

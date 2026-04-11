@@ -28,8 +28,10 @@ export const DashboardPage = () => {
     return <Navigate to="/student/dashboard" replace />;
   } else if (roles.includes('lecturer')) {
     return <Navigate to="/lecturer/dashboard" replace />;
-  } else if (roles.includes('hod') || roles.includes('dean')) {
-    return <Navigate to="/hod/review" replace />;
+  } else if (roles.includes('hod')) {
+    return <Navigate to="/hod/dashboard" replace />;
+  } else if (roles.includes('dean')) {
+    return <Navigate to="/dean/dashboard" replace />;
   } else if (roles.includes('exam_officer')) {
     return <Navigate to="/exam-officer/dashboard" replace />;
   }

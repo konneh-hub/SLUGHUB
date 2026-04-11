@@ -20,8 +20,7 @@ export const RegisterPage = () => {
     confirmPassword: '',
     firstName: '',
     lastName: '',
-    matric_number: '',
-    student_id_number: '',
+    idNumber: '',
   });
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState('');
@@ -37,7 +36,7 @@ export const RegisterPage = () => {
     username: { required: true, minLength: 3, maxLength: 30, label: 'Username' },
     email: { required: true, type: 'email' },
     password: { required: true, type: 'password' },
-    student_id_number: { required: false, label: 'Student ID (Optional)' },
+    idNumber: { required: true, label: 'Student / Staff ID' },
   };
 
   const handleChange = (e) => {
@@ -63,6 +62,10 @@ export const RegisterPage = () => {
       formErrors.confirmPassword = 'Passwords do not match';
     }
     
+if (!formData.idNumber.trim()) {
+      formErrors.idNumber = 'Student or staff ID is required';
+    }
+
     if (formData.password && !validatePassword(formData.password)) {
       formErrors.password = 'Password must be at least 8 characters with uppercase, lowercase, and numbers';
     }
@@ -93,8 +96,8 @@ export const RegisterPage = () => {
         password: formData.password,
       };
 
-      if (formData.student_id_number) {
-        registrationData.student_id_number = formData.student_id_number;
+      if (formData.idNumber) {
+        registrationData.id_number = formData.idNumber;
       }
 
       await register(registrationData);
@@ -199,16 +202,18 @@ export const RegisterPage = () => {
           </div>
 
           <div className="form-group">
-            <label htmlFor="student_id_number">Student ID (Optional)</label>
+            <label htmlFor="idNumber">Student / Staff ID *</label>
             <input
-              id="student_id_number"
+              id="idNumber"
               type="text"
-              name="student_id_number"
-              value={formData.student_id_number}
+              name="idNumber"
+              value={formData.idNumber}
               onChange={handleChange}
-              placeholder="If you're a student"
+              placeholder="Enter your student or staff ID"
               disabled={loading}
+              className={errors.idNumber ? 'error' : ''}
             />
+            {errors.idNumber && <span className="error-text">{errors.idNumber}</span>}
           </div>
 
           <div className="form-row">
