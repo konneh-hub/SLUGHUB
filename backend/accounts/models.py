@@ -22,6 +22,7 @@ class Role(models.Model):
 class User(AbstractUser):
     roles = models.ManyToManyField(Role, blank=True)
     university = models.ForeignKey(University, on_delete=models.CASCADE, null=True, blank=True)
+    is_registered = models.BooleanField(default=True)
 
     def has_role(self, role_name):
         return self.roles.filter(name=role_name).exists()

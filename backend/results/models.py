@@ -8,14 +8,16 @@ class CourseResult(models.Model):
     STATUS_CHOICES = [
         ('draft', 'Draft - Lecturer Input'),
         ('submitted', 'Submitted - HOD Review'),
+        ('moderated', 'Moderated - Exam Officer Review'),
         ('dean_approved', 'Approved - Dean Verified'),
         ('approved', 'Approved - Exam Officer Verified'),
+        ('validated', 'Validated - Final Check'),
         ('published', 'Published - Visible to Students'),
     ]
     
     # Status progression constants
     GRADING_EDITABLE_STATUSES = ['draft', 'submitted']
-    GRADING_LOCKED_STATUSES = ['dean_approved', 'approved', 'published']
+    GRADING_LOCKED_STATUSES = ['dean_approved', 'approved', 'moderated', 'validated', 'published']
     student = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='course_results')
     course = models.ForeignKey('academics.Course', on_delete=models.CASCADE, related_name='results')
     semester = models.ForeignKey('academics.Semester', on_delete=models.CASCADE, related_name='results')
@@ -33,6 +35,8 @@ class CourseResult(models.Model):
     dean_approved_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='dean_approved_results', help_text="Dean who approved")
     approved_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_results', help_text="Exam Officer who approved")
     published_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='published_results', help_text="Officer who published")
+    moderated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='moderated_results', help_text="Exam Officer who moderated")
+    validated_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='validated_results', help_text="Exam Officer who validated")
     
     # Timestamp tracking
     entered_date = models.DateTimeField(auto_now_add=True)
@@ -40,6 +44,8 @@ class CourseResult(models.Model):
     dean_approved_date = models.DateTimeField(null=True, blank=True)
     approved_date = models.DateTimeField(null=True, blank=True)
     published_date = models.DateTimeField(null=True, blank=True)
+    moderated_date = models.DateTimeField(null=True, blank=True)
+    validated_date = models.DateTimeField(null=True, blank=True)
 
     def save(self, *args, **kwargs):
         """
@@ -50,7 +56,9 @@ class CourseResult(models.Model):
         2. submitted (HOD review) - EDITABLE
         3. dean_approved (Dean verification) - LOCKED (grading frozen)
         4. approved (Exam Officer verification) - LOCKED
-        5. published (visible to students) - LOCKED
+        5. moderated (Exam Officer review) - LOCKED
+        6. validated (Final validation) - LOCKED
+        7. published (visible to students) - LOCKED
         
         Once status reaches 'dean_approved', grades are permanently locked.
         """

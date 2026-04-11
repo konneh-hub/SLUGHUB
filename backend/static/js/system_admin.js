@@ -283,6 +283,13 @@ function loadUsers() {
         });
 
         const addUserForm = document.getElementById('add-user-form');
+        const roleSelect = document.getElementById('new-user-role');
+        if (roleSelect && !roleSelect.hasAttribute('data-listener')) {
+            roleSelect.setAttribute('data-listener', 'true');
+            roleSelect.addEventListener('change', toggleUniversityRequirement);
+        }
+        toggleUniversityRequirement();
+
         if (addUserForm && !addUserForm.hasAttribute('data-listener')) {
             addUserForm.setAttribute('data-listener', 'true');
             addUserForm.addEventListener('submit', function (event) {
@@ -295,10 +302,29 @@ function loadUsers() {
     });
 }
 
+function toggleUniversityRequirement() {
+    const role = document.getElementById('new-user-role')?.value;
+    const universitySelect = document.getElementById('new-user-university');
+    const note = document.getElementById('university-selection-note');
+
+    if (!universitySelect || !note) {
+        return;
+    }
+
+    if (role === 'university_admin') {
+        universitySelect.required = true;
+        note.style.display = 'block';
+    } else {
+        universitySelect.required = false;
+        note.style.display = 'none';
+    }
+}
+
 function createNewUser() {
     const username = document.getElementById('new-user-username').value.trim();
     const email = document.getElementById('new-user-email').value.trim();
     const fullName = document.getElementById('new-user-full-name').value.trim();
+    const password = document.getElementById('new-user-password')?.value || '';
     const role = document.getElementById('new-user-role').value;
     const universityId = document.getElementById('new-user-university').value;
 
@@ -310,16 +336,31 @@ function createNewUser() {
         return;
     }
 
-    apiCall('/api/users/', 'POST', {
+    if (role === 'university_admin' && !universityId) {
+        showToast('University Admin accounts require a university selection.', 'error');
+        return;
+    }
+
+    const payload = {
         username,
         email,
         first_name: firstName,
         last_name: lastName,
         roles: [role],
-        university: universityId || null,
-        password: 'TempPass123!'
-    }).then(() => {
-        showToast('User created successfully', 'success');
+        university: universityId || null
+    };
+
+    if (password.trim()) {
+        payload.password = password;
+    }
+
+    apiCall('/api/users/', 'POST', payload).then(response => {
+        const message = password.trim()
+            ? 'User created successfully.'
+            : response?.temporary_password
+                ? `User created successfully. Temporary password: ${response.temporary_password}`
+                : 'User created successfully.';
+        showToast(message, 'success');
         closeModal('add-user-modal');
         loadUsers();
     }).catch(() => {

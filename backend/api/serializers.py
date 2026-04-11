@@ -3,12 +3,14 @@ API Serializers for SLUGHUB Grading System
 """
 
 import decimal
+import secrets
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from results.models import CourseResult, SemesterResult
 from accounts.models import StudentProfile, Role
-from academics.models import Course, Semester
-from institutions.models import University, UniversityGradingConfig
+from academics.models import AcademicSession, Course, Semester
+from institutions.models import Department, Faculty, Program, University, UniversityGradingConfig
+from registration.models import CourseRegistration
 from core.models import AuditLog, Notification
 
 User = get_user_model()
@@ -109,16 +111,21 @@ class SemesterResultSerializer(serializers.ModelSerializer):
 class StudentProfileSerializer(serializers.ModelSerializer):
     """Serializer for StudentProfile with CGPA and classification"""
     user_name = serializers.CharField(source='user.username', read_only=True)
+    full_name = serializers.SerializerMethodField()
+    program_name = serializers.CharField(source='program.name', read_only=True)
     matric_number = serializers.CharField(read_only=True)
     cgpa_info = serializers.SerializerMethodField()
 
     class Meta:
         model = StudentProfile
         fields = [
-            'id', 'user_name', 'matric_number', 'level', 'program',
+            'id', 'user_name', 'full_name', 'matric_number', 'level', 'program', 'program_name',
             'cgpa', 'classification', 'cgpa_info'
         ]
         read_only_fields = ['id', 'cgpa', 'classification']
+
+    def get_full_name(self, obj):
+        return f"{obj.user.first_name} {obj.user.last_name}".strip()
 
     def get_cgpa_info(self, obj):
         return obj.get_academic_standing()
@@ -153,6 +160,68 @@ class UniversitySerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'code', 'website', 'established_year', 'is_active']
 
 
+class FacultySerializer(serializers.ModelSerializer):
+    university = serializers.CharField(source='university.name', read_only=True)
+    dean = serializers.CharField(source='dean.username', default=None, read_only=True)
+
+    class Meta:
+        model = Faculty
+        fields = ['id', 'name', 'code', 'university', 'dean']
+
+
+class DepartmentSerializer(serializers.ModelSerializer):
+    faculty = serializers.CharField(source='faculty.name', read_only=True)
+    hod = serializers.CharField(source='hod.username', default=None, read_only=True)
+
+    class Meta:
+        model = Department
+        fields = ['id', 'name', 'code', 'faculty', 'hod']
+
+
+class ProgramSerializer(serializers.ModelSerializer):
+    department = serializers.CharField(source='department.name', read_only=True)
+    department_code = serializers.CharField(source='department.code', read_only=True)
+
+    class Meta:
+        model = Program
+        fields = ['id', 'name', 'code', 'department', 'department_code', 'duration', 'level']
+
+
+class AcademicSessionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AcademicSession
+        fields = ['id', 'name', 'start_date', 'end_date']
+
+
+class CourseSerializer(serializers.ModelSerializer):
+    department = serializers.CharField(source='department.name', read_only=True)
+    faculty = serializers.CharField(source='department.faculty.name', read_only=True)
+    university = serializers.CharField(source='department.faculty.university.name', read_only=True)
+
+    class Meta:
+        model = Course
+        fields = ['id', 'code', 'title', 'department', 'faculty', 'university', 'credit_units', 'level']
+
+
+class CourseRegistrationSerializer(serializers.ModelSerializer):
+    student = serializers.CharField(source='student.username', read_only=True)
+    course = serializers.CharField(source='course.code', read_only=True)
+    course_title = serializers.CharField(source='course.title', read_only=True)
+    semester = serializers.CharField(source='semester.name', read_only=True)
+    approved_by = serializers.CharField(source='approved_by.username', default=None, read_only=True)
+
+    class Meta:
+        model = CourseRegistration
+        fields = [
+            'id', 'student', 'course', 'course_title', 'semester', 'status',
+            'submitted_date', 'approved_date', 'approved_by', 'rejection_reason'
+        ]
+        read_only_fields = [
+            'id', 'student', 'course', 'course_title', 'semester', 'status',
+            'submitted_date', 'approved_date', 'approved_by'
+        ]
+
+
 class RoleSerializer(serializers.ModelSerializer):
     user_count = serializers.SerializerMethodField()
 
@@ -167,11 +236,20 @@ class RoleSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     roles = serializers.StringRelatedField(many=True)
     university = serializers.CharField(source='university.name', default='N/A', read_only=True)
+    faculty = serializers.SerializerMethodField(read_only=True)
+    department = serializers.SerializerMethodField(read_only=True)
     full_name = serializers.CharField(source='get_full_name', read_only=True)
+    is_registered = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'full_name', 'university', 'roles', 'is_active']
+        fields = ['id', 'username', 'email', 'full_name', 'university', 'faculty', 'department', 'roles', 'is_active', 'is_registered']
+
+    def get_faculty(self, obj):
+        return getattr(obj, 'dean_faculty', None).name if getattr(obj, 'dean_faculty', None) else None
+
+    def get_department(self, obj):
+        return getattr(obj, 'hod_department', None).name if getattr(obj, 'hod_department', None) else None
 
 
 class UserCreateSerializer(serializers.ModelSerializer):
@@ -185,34 +263,159 @@ class UserCreateSerializer(serializers.ModelSerializer):
         allow_null=True,
         required=False
     )
-    password = serializers.CharField(write_only=True, required=False, default='TempPass123!')
+    faculty = serializers.PrimaryKeyRelatedField(
+        queryset=Faculty.objects.all(),
+        allow_null=True,
+        required=False
+    )
+    department = serializers.PrimaryKeyRelatedField(
+        queryset=Department.objects.all(),
+        allow_null=True,
+        required=False
+    )
+    is_active = serializers.BooleanField(required=False, default=True)
+    is_registered = serializers.BooleanField(required=False, default=True)
+    password = serializers.CharField(write_only=True, required=False)
+    temporary_password = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'first_name', 'last_name', 'password', 'roles', 'university']
+        fields = [
+            'id', 'username', 'email', 'first_name', 'last_name',
+            'password', 'temporary_password', 'roles', 'university',
+            'faculty', 'department', 'is_active', 'is_registered'
+        ]
         extra_kwargs = {
             'password': {'write_only': True, 'required': False}
         }
 
+    def validate(self, data):
+        roles = data.get('roles', [])
+        role_names = {role.name if hasattr(role, 'name') else role for role in roles}
+        university = data.get('university')
+        faculty = data.get('faculty')
+        department = data.get('department')
+        request = self.context.get('request')
+
+        if 'university_admin' in role_names and university is None:
+            raise serializers.ValidationError({
+                'university': 'University Admin accounts must be linked to a university.'
+            })
+
+        if request and request.user.has_role('university_admin'):
+            allowed_roles = {'exam_officer', 'dean', 'hod'}
+            if not role_names.intersection(allowed_roles):
+                raise serializers.ValidationError({
+                    'roles': 'University Admin can only create staff accounts for exam_officer, dean, or hod.'
+                })
+            if university is None or university != request.user.university:
+                raise serializers.ValidationError({
+                    'university': 'University Admin can only create users within their own university.'
+                })
+
+        if 'dean' in role_names:
+            if faculty is None:
+                raise serializers.ValidationError({
+                    'faculty': 'Dean accounts must be assigned to a faculty.'
+                })
+            if university is not None and faculty.university != university:
+                raise serializers.ValidationError({
+                    'faculty': 'Selected faculty does not belong to the chosen university.'
+                })
+
+        if 'hod' in role_names:
+            if department is None:
+                raise serializers.ValidationError({
+                    'department': 'HOD accounts must be assigned to a department.'
+                })
+            if university is not None and department.faculty.university != university:
+                raise serializers.ValidationError({
+                    'department': 'Selected department does not belong to the chosen university.'
+                })
+
+        if 'hod' not in role_names and department is not None:
+            raise serializers.ValidationError({
+                'department': 'Department may only be set for HOD accounts.'
+            })
+
+        if 'dean' not in role_names and faculty is not None:
+            raise serializers.ValidationError({
+                'faculty': 'Faculty may only be set for Dean accounts.'
+            })
+
+        return data
+
+    def _assign_role_links(self, user, faculty, department):
+        if faculty and user.roles.filter(name='dean').exists():
+            if faculty.dean and faculty.dean != user:
+                raise serializers.ValidationError({
+                    'faculty': 'Selected faculty already has a dean assigned.'
+                })
+            faculty.dean = user
+            faculty.save()
+
+        if department and user.roles.filter(name='hod').exists():
+            if department.hod and department.hod != user:
+                raise serializers.ValidationError({
+                    'department': 'Selected department already has a hod assigned.'
+                })
+            department.hod = user
+            department.save()
+
     def create(self, validated_data):
         roles = validated_data.pop('roles', [])
-        password = validated_data.pop('password', 'TempPass123!')
+        faculty = validated_data.pop('faculty', None)
+        department = validated_data.pop('department', None)
+        is_active = validated_data.pop('is_active', True)
+        is_registered = validated_data.pop('is_registered', True)
+        password = validated_data.pop('password', None)
+        generated_password = False
+        if not password:
+            password = secrets.token_urlsafe(10)
+            generated_password = True
+
         user = User(**validated_data)
+        user.is_active = is_active
+        user.is_registered = is_registered
         user.set_password(password)
         user.save()
         user.roles.set(roles)
+
+        self._assign_role_links(user, faculty, department)
+
+        if user.has_role('university_admin') and user.university is None:
+            raise serializers.ValidationError('University Admin users must belong to a university.')
+
+        self._temporary_password = password if generated_password else None
         return user
+
+    def get_temporary_password(self, obj):
+        return getattr(self, '_temporary_password', None)
 
     def update(self, instance, validated_data):
         roles = validated_data.pop('roles', None)
+        faculty = validated_data.pop('faculty', None)
+        department = validated_data.pop('department', None)
         password = validated_data.pop('password', None)
+        is_registered = validated_data.pop('is_registered', None)
+
         for key, value in validated_data.items():
             setattr(instance, key, value)
+
+        if is_registered is not None:
+            instance.is_registered = is_registered
+
         if password:
             instance.set_password(password)
-        instance.save()
+
         if roles is not None:
             instance.roles.set(roles)
+
+        instance.save()
+
+        if faculty or department:
+            self._assign_role_links(instance, faculty, department)
+
         return instance
 
 
@@ -260,3 +463,60 @@ class WorkflowActionSerializer(serializers.Serializer):
         allow_empty=False
     )
     notes = serializers.CharField(required=False, allow_blank=True)
+
+class UserRegistrationSerializer(serializers.Serializer):
+    """Serializer for self-registration of pre-uploaded users"""
+    email = serializers.EmailField()
+    id_number = serializers.CharField(max_length=20)  # Student ID or Staff ID
+    password = serializers.CharField(write_only=True, min_length=8)
+    first_name = serializers.CharField(required=False, allow_blank=True)
+    last_name = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, data):
+        email = data['email']
+        id_number = data['id_number']
+
+        try:
+            user = User.objects.get(email=email, is_registered=False)
+        except User.DoesNotExist:
+            raise serializers.ValidationError("No unregistered account found with this email address.")
+
+        # Check if the ID matches the user's profile
+        id_matches = False
+        if user.has_role('student'):
+            try:
+                profile = user.studentprofile
+                if profile.matric_number == id_number:
+                    id_matches = True
+            except StudentProfile.DoesNotExist:
+                pass
+        elif user.has_role('lecturer'):
+            try:
+                profile = user.staffprofile
+                if profile.employee_id == id_number:
+                    id_matches = True
+            except StaffProfile.DoesNotExist:
+                pass
+
+        if not id_matches:
+            raise serializers.ValidationError("The provided ID does not match the account details.")
+
+        data['user'] = user
+        return data
+
+    def save(self):
+        user = self.validated_data['user']
+        password = self.validated_data['password']
+        first_name = self.validated_data.get('first_name')
+        last_name = self.validated_data.get('last_name')
+
+        user.set_password(password)
+        if first_name:
+            user.first_name = first_name
+        if last_name:
+            user.last_name = last_name
+        user.is_registered = True
+        user.is_active = True
+        user.save()
+
+        return user
